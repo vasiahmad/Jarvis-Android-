@@ -11,58 +11,108 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.view.Gravity
+import android.view.ViewGroup
 import android.view.accessibility.AccessibilityManager
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
+import android.graphics.Color
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.Locale
+import kotlin.concurrent.thread
 
 class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var tts: TextToSpeech
     private lateinit var status: TextView
-    private lateinit var heard: TextView
+    private lateinit var transcript: TextView
+    private lateinit var apiKey: EditText
+    private lateinit var message: EditText
     private var recognizer: SpeechRecognizer? = null
+    private val history = StringBuilder()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         tts = TextToSpeech(this, this)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(28, 36, 28, 36)
-            setBackgroundColor(0xFF07111F.toInt())
+            setPadding(22, 24, 22, 20)
+            setBackgroundColor(Color.rgb(5, 13, 27))
         }
         val title = TextView(this).apply {
             text = "J.A.R.V.I.S"
-            textSize = 34f
-            setTextColor(0xFF53D8FB.toInt())
+            textSize = 30f
+            setTextColor(Color.rgb(83, 216, 251))
             gravity = Gravity.CENTER
+            setPadding(0, 10, 0, 4)
+        }
+        val subtitle = TextView(this).apply {
+            text = "PERSONAL AI • VOICE • MOBILE CONTROL"
+            textSize = 10f
+            letterSpacing = 1.2f
+            setTextColor(Color.rgb(139, 163, 190))
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, 14)
         }
         status = TextView(this).apply {
-            text = "Mobile control assistant"
-            textSize = 18f
-            setTextColor(0xFFFFFFFF.toInt())
+            text = "Online hone ke liye API key add karein"
+            textSize = 14f
+            setTextColor(Color.rgb(108, 230, 190))
             gravity = Gravity.CENTER
-            setPadding(0, 24, 0, 18)
+            setPadding(8, 10, 8, 10)
         }
-        heard = TextView(this).apply {
-            text = "Pehle Mobile Control enable karein"
+        apiKey = EditText(this).apply {
+            hint = "OpenAI API key (sk-...)"
+            setSingleLine(true)
+            inputType = 129
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.GRAY)
+            setPadding(14, 8, 14, 8)
+            setBackgroundColor(Color.rgb(20, 33, 52))
+        }
+        val chatScroll = ScrollView(this)
+        transcript = TextView(this).apply {
+            text = "Jarvis: Namaste! Main aapka personal AI assistant hoon. API key add karke mujhse baat shuru karein.\n"
             textSize = 15f
-            setTextColor(0xFFB8C7D9.toInt())
-            gravity = Gravity.CENTER
-            setPadding(0, 8, 0, 24)
+            setTextColor(Color.rgb(225, 235, 247))
+            setPadding(12, 12, 12, 12)
+        }
+        chatScroll.addView(transcript)
+        val chatParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        chatParams.setMargins(0, 10, 0, 10)
+        message = EditText(this).apply {
+            hint = "Jarvis se kuch bhi poochho..."
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.GRAY)
+            setPadding(14, 8, 14, 8)
+            setBackgroundColor(Color.rgb(20, 33, 52))
+        }
+        val send = Button(this).apply {
+            text = "SEND TO JARVIS"
+            setOnClickListener {
+                val q = message.text.toString().trim()
+                if (q.isNotEmpty()) { message.setText(""); handleCommandOrAsk(q) }
+            }
+        }
+        val listen = Button(this).apply {
+            text = "🎙  BOLO JARVIS"
+            textSize = 16f
+            setOnClickListener { listenNow() }
         }
         val enable = Button(this).apply {
-            text = "1. Enable Mobile Control"
+            text = "Enable Mobile Control"
             setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         }
         val backgroundOn = Button(this).apply {
-            text = "3. Start Always-On Voice"
+            text = "Start Background Voice (Hey Jarvis)"
             setOnClickListener {
                 if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                     val service = Intent(this@MainActivity, JarvisListeningService::class.java)
                     if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(service) else startService(service)
-                    say("Continuous voice mode shuru. Hey Jarvis boliye.")
+                    say("Background voice mode shuru. Hey Jarvis boliye.")
                 } else requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 10)
             }
         }
@@ -73,13 +123,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 say("Background listening band kar diya.")
             }
         }
-        val listen = Button(this).apply {
-            text = "2. Bolo Jarvis"
-            textSize = 18f
-            setOnClickListener { listenNow() }
-        }
-        root.addView(title); root.addView(status); root.addView(heard)
-        root.addView(enable); root.addView(listen); root.addView(backgroundOn); root.addView(backgroundOff)
+        root.addView(title); root.addView(subtitle); root.addView(status); root.addView(apiKey)
+        root.addView(chatScroll, chatParams); root.addView(message); root.addView(send)
+        root.addView(listen); root.addView(enable); root.addView(backgroundOn); root.addView(backgroundOff)
         setContentView(root)
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 10)
@@ -90,9 +136,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (result == TextToSpeech.SUCCESS) tts.language = Locale("hi", "IN")
     }
 
-    private fun say(message: String) {
-        status.text = message
-        if (::tts.isInitialized) tts.speak(message, TextToSpeech.QUEUE_FLUSH, null, "jarvis")
+    private fun say(text: String) {
+        status.text = text
+        if (::tts.isInitialized) tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis")
+    }
+
+    private fun addChat(who: String, text: String) {
+        transcript.append("\n$who: $text\n")
     }
 
     private fun mobileControlEnabled(): Boolean {
@@ -103,9 +153,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun listenNow() {
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            say("Speech recognition is not available on this phone."); return
-        }
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) { say("Speech recognition is not available."); return }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 10); return
         }
@@ -122,12 +170,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             override fun onBeginningOfSpeech() {}
             override fun onRmsChanged(rmsdB: Float) {}
             override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() { status.text = "Command samajh raha hoon..." }
+            override fun onEndOfSpeech() { status.text = "Samajh raha hoon..." }
             override fun onError(error: Int) { say("Awaaz samajh nahi aayi. Dobara boliye.") }
             override fun onResults(results: Bundle?) {
                 val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                heard.text = "Aapne kaha: $spoken"
-                handleCommand(spoken.lowercase(Locale.ROOT))
+                if (spoken.isNotBlank()) { addChat("Aap", spoken); handleCommandOrAsk(spoken) }
             }
             override fun onPartialResults(partialResults: Bundle?) {}
             override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -135,23 +182,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         recognizer?.startListening(intent)
     }
 
-    private fun handleCommand(command: String) {
-        if ((command.contains("subscribe") || command.contains("सब्सक्राइब")) &&
-            (command.contains("mrbeast") || command.contains("मिस्टर बीस्ट"))) {
-            if (!mobileControlEnabled()) {
-                say("Pehle Enable Mobile Control dabakar Jarvis Accessibility service on karein.")
-                return
-            }
-            val launch = packageManager.getLaunchIntentForPackage("com.google.android.youtube")
-            if (launch == null) { say("YouTube phone mein install nahi hai."); return }
-            say("YouTube khol raha hoon. MrBeast ko subscribe karne ki koshish karunga.")
-            startActivity(launch)
-            window.decorView.postDelayed({
-                sendBroadcast(Intent(JarvisAccessibilityService.ACTION_RUN_TASK).setPackage(packageName)
-                    .putExtra(JarvisAccessibilityService.EXTRA_TASK, "subscribe_mrbeast"))
-            }, 1800)
-            return
-        }
+    private fun handleCommandOrAsk(raw: String) {
+        val command = raw.lowercase(Locale.ROOT)
         when {
             command.contains("youtube") || command.contains("यूट्यूब") -> openApp("com.google.android.youtube", "YouTube")
             command.contains("whatsapp") || command.contains("व्हाट्सएप") -> openApp("com.whatsapp", "WhatsApp")
@@ -159,11 +191,90 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             command.contains("settings") || command.contains("सेटिंग") -> {
                 startActivity(Intent(Settings.ACTION_SETTINGS)); say("Settings khol raha hoon.")
             }
-            command.contains("home") || command.contains("होम") -> {
-                val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                startActivity(i); say("Home screen khol raha hoon.")
+            command.contains("home screen") || command == "home" || command.contains("होम स्क्रीन") -> {
+                startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                say("Home screen khol raha hoon.")
             }
-            else -> say("Ye task abhi supported nahi hai. YouTube kholo, WhatsApp kholo, ya MrBeast ko subscribe karo boliye.")
+            command.contains("mrbeast") || command.contains("mr beast") || command.contains("मिस्टर बीस्ट") -> {
+                if (!mobileControlEnabled()) { say("Pehle Enable Mobile Control dabakar Jarvis service on karein."); return }
+                val launch = packageManager.getLaunchIntentForPackage("com.google.android.youtube")
+                if (launch == null) { say("YouTube phone mein install nahi hai."); return }
+                say("YouTube khol raha hoon. Subscribe karne ki koshish karunga.")
+                startActivity(launch)
+                window.decorView.postDelayed({
+                    sendBroadcast(Intent(JarvisAccessibilityService.ACTION_RUN_TASK).setPackage(packageName)
+                        .putExtra(JarvisAccessibilityService.EXTRA_TASK, "subscribe_mrbeast"))
+                }, 1800)
+            }
+            else -> askAi(raw)
+        }
+    }
+
+    private fun askAi(question: String) {
+        val key = apiKey.text.toString().trim()
+        if (key.isEmpty()) {
+            val msg = "Pehle apni OpenAI API key upar add karein. Key ke bina AI chat connect nahi ho sakti."
+            addChat("Jarvis", msg); say(msg); return
+        }
+        addChat("Aap", question)
+        status.text = "Jarvis soch raha hai..."
+        history.append("User: ").append(question).append("\n")
+        val prompt = history.toString()
+        thread {
+            var answer = ""
+            var error = ""
+            try {
+                val connection = (URL("https://api.openai.com/v1/responses").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 20000
+                    readTimeout = 60000
+                    doOutput = true
+                    setRequestProperty("Authorization", "Bearer $key")
+                    setRequestProperty("Content-Type", "application/json")
+                }
+                val body = JSONObject().apply {
+                    put("model", "gpt-6.3-astra")
+                    put("instructions", "You are Jarvis, a helpful personal AI assistant. Speak naturally in Hindi or Hinglish matching the user's language. Be practical, concise, friendly, and honest. You are running on an Android phone. Never claim you performed a phone action unless the app actually did it.")
+                    put("input", prompt)
+                }
+                connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+                val code = connection.responseCode
+                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                val responseText = stream.bufferedReader().use { it.readText() }
+                if (code !in 200..299) {
+                    val detail = JSONObject(responseText).optJSONObject("error")?.optString("message").orEmpty()
+                    error = "API error $code: $detail"
+                } else {
+                    val json = JSONObject(responseText)
+                    val output = json.optJSONArray("output")
+                    if (output != null) {
+                        for (i in 0 until output.length()) {
+                            val item = output.optJSONObject(i) ?: continue
+                            if (item.optString("type") != "message") continue
+                            val content = item.optJSONArray("content") ?: continue
+                            for (j in 0 until content.length()) {
+                                val part = content.optJSONObject(j) ?: continue
+                                if (part.optString("type") == "output_text") answer += part.optString("text")
+                            }
+                        }
+                    }
+                    if (answer.isBlank()) error = "AI ka jawab nahi mila. Dobara try karein."
+                }
+                connection.disconnect()
+            } catch (e: Exception) {
+                error = e.message ?: "Internet connection check karein."
+            }
+            runOnUiThread {
+                if (answer.isNotBlank()) {
+                    history.append("Jarvis: ").append(answer).append("\n")
+                    addChat("Jarvis", answer)
+                    status.text = "Jarvis online"
+                    tts.speak(answer, TextToSpeech.QUEUE_FLUSH, null, "jarvis")
+                } else {
+                    addChat("Jarvis", error)
+                    say(error)
+                }
+            }
         }
     }
 
