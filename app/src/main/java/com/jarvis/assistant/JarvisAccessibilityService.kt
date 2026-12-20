@@ -75,7 +75,6 @@ class JarvisAccessibilityService : AccessibilityService() {
                         putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "MrBeast")
                     }
                     field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-                    field.performAction(AccessibilityNodeInfo.ACTION_IME_ENTER)
                     stage = 2
                     lastActionAt = now
                 }
