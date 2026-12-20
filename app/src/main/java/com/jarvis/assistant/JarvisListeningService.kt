@@ -85,15 +85,32 @@ class JarvisListeningService : Service() {
     }
 
     private fun runSimpleCommand(command: String) {
+        val text = command.trim()
         val packageToOpen = when {
-            command.contains("youtube") || command.contains("यूट्यूब") -> "com.google.android.youtube"
-            command.contains("whatsapp") || command.contains("व्हाट्सएप") -> "com.whatsapp"
-            command.contains("chrome") || command.contains("क्रोम") -> "com.android.chrome"
+            text.contains("youtube") || text.contains("यूट्यूब") -> "com.google.android.youtube"
+            text.contains("whatsapp") || text.contains("व्हाट्सएप") -> "com.whatsapp"
+            text.contains("chrome") || text.contains("क्रोम") -> "com.android.chrome"
+            text.contains("instagram") || text.contains("इंस्टाग्राम") -> "com.instagram.android"
+            text.contains("messages") || text.contains("sms") || text.contains("मैसेज") -> "com.google.android.apps.messaging"
             else -> null
-        } ?: return
-        val launch = packageManager.getLaunchIntentForPackage(packageToOpen) ?: return
-        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        try { startActivity(launch) } catch (_: Exception) {}
+        }
+        if (packageToOpen != null) {
+            val launch = packageManager.getLaunchIntentForPackage(packageToOpen) ?: return
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            try { startActivity(launch) } catch (_: Exception) {}
+            return
+        }
+        val task = when {
+            text.contains("scroll down") || text.contains("neeche scroll") || text.contains("नीचे स्क्रॉल") -> "scroll_down"
+            text.contains("scroll up") || text.contains("upar scroll") || text.contains("ऊपर स्क्रॉल") -> "scroll_up"
+            text == "back" || text.contains("पीछे जाओ") -> "back"
+            text == "home" || text.contains("होम स्क्रीन") -> "home"
+            text.startsWith("tap ") || text.startsWith("click ") -> "tap|" + text.substringAfter(" ").trim()
+            text.startsWith("type ") -> "type|" + text.substringAfter(" ").trim()
+            else -> ""
+        }
+        if (task.isNotBlank()) sendBroadcast(Intent(JarvisAccessibilityService.ACTION_RUN_TASK)
+            .setPackage(packageName).putExtra(JarvisAccessibilityService.EXTRA_TASK, task))
     }
 
     override fun onDestroy() {
