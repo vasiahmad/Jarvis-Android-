@@ -56,13 +56,30 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             text = "1. Enable Mobile Control"
             setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         }
+        val backgroundOn = Button(this).apply {
+            text = "3. Start Always-On Voice"
+            setOnClickListener {
+                if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    val service = Intent(this@MainActivity, JarvisListeningService::class.java)
+                    if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(service) else startService(service)
+                    say("Continuous voice mode shuru. Hey Jarvis boliye.")
+                } else requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 10)
+            }
+        }
+        val backgroundOff = Button(this).apply {
+            text = "Stop Background Listening"
+            setOnClickListener {
+                startService(Intent(this@MainActivity, JarvisListeningService::class.java).setAction("STOP"))
+                say("Background listening band kar diya.")
+            }
+        }
         val listen = Button(this).apply {
             text = "2. Bolo Jarvis"
             textSize = 18f
             setOnClickListener { listenNow() }
         }
         root.addView(title); root.addView(status); root.addView(heard)
-        root.addView(enable); root.addView(listen)
+        root.addView(enable); root.addView(listen); root.addView(backgroundOn); root.addView(backgroundOff)
         setContentView(root)
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 10)
