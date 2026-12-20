@@ -192,8 +192,25 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 startActivity(Intent(Settings.ACTION_SETTINGS)); say("Settings khol raha hoon.")
             }
             command.contains("home screen") || command == "home" || command.contains("होम स्क्रीन") -> {
-                startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                sendAccessibilityTask("home")
                 say("Home screen khol raha hoon.")
+            }
+            command == "back" || command.contains("go back") || command.contains("पीछे जाओ") -> {
+                sendAccessibilityTask("back"); say("Back.")
+            }
+            command.contains("scroll down") || command.contains("neeche scroll") || command.contains("नीचे स्क्रॉल") -> {
+                sendAccessibilityTask("scroll_down"); say("Neeche scroll kar raha hoon.")
+            }
+            command.contains("scroll up") || command.contains("upar scroll") || command.contains("ऊपर स्क्रॉल") -> {
+                sendAccessibilityTask("scroll_up"); say("Upar scroll kar raha hoon.")
+            }
+            command.startsWith("tap ") || command.startsWith("click ") || command.startsWith("खोलो ") -> {
+                val target = raw.substringAfter(" ").trim()
+                sendAccessibilityTask("tap", target); say("$target par tap karne ki koshish kar raha hoon.")
+            }
+            command.startsWith("type ") || command.startsWith("लिखो ") -> {
+                val value = raw.substringAfter(" ").trim()
+                sendAccessibilityTask("type", value); say("Text type kar raha hoon.")
             }
             command.contains("mrbeast") || command.contains("mr beast") || command.contains("मिस्टर बीस्ट") -> {
                 if (!mobileControlEnabled()) { say("Pehle Enable Mobile Control dabakar Jarvis service on karein."); return }
@@ -275,6 +292,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 }
             }
         }
+    }
+
+    private fun sendAccessibilityTask(action: String, value: String = "") {
+        if (!mobileControlEnabled()) {
+            say("Pehle Enable Mobile Control dabakar Accessibility permission on karein.")
+            return
+        }
+        sendBroadcast(Intent(JarvisAccessibilityService.ACTION_RUN_TASK).setPackage(packageName)
+            .putExtra(JarvisAccessibilityService.EXTRA_TASK, if (value.isBlank()) action else "$action|$value"))
     }
 
     private fun openApp(packageName: String, appName: String) {
