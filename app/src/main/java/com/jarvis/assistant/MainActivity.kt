@@ -65,7 +65,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setPadding(8, 10, 8, 10)
         }
         apiKey = EditText(this).apply {
-            hint = "OpenAI API key (sk-...)"
+            hint = "Gemini API key (Google AI Studio)"
             setSingleLine(true)
             inputType = 129
             setTextColor(Color.WHITE)
@@ -213,7 +213,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private fun askAi(question: String) {
         val key = apiKey.text.toString().trim()
         if (key.isEmpty()) {
-            val msg = "Pehle apni OpenAI API key upar add karein. Key ke bina AI chat connect nahi ho sakti."
+            val msg = "Pehle Google AI Studio ki Gemini API key upar add karein. Free tier available ho sakta hai."
             addChat("Jarvis", msg); say(msg); return
         }
         addChat("Aap", question)
@@ -224,18 +224,20 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             var answer = ""
             var error = ""
             try {
-                val connection = (URL("https://api.openai.com/v1/responses").openConnection() as HttpURLConnection).apply {
+                val connection = (URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=$key").openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     connectTimeout = 20000
                     readTimeout = 60000
                     doOutput = true
-                    setRequestProperty("Authorization", "Bearer $key")
                     setRequestProperty("Content-Type", "application/json")
                 }
                 val body = JSONObject().apply {
-                    put("model", "gpt-6.3-astra")
-                    put("instructions", "You are Jarvis, a helpful personal AI assistant. Speak naturally in Hindi or Hinglish matching the user's language. Be practical, concise, friendly, and honest. You are running on an Android phone. Never claim you performed a phone action unless the app actually did it.")
-                    put("input", prompt)
+                    put("system_instruction", JSONObject().put("parts", org.json.JSONArray().put(
+                        "You are Jarvis, a helpful personal AI assistant. Speak naturally in Hindi or Hinglish matching the user's language. Be practical, concise, friendly, and honest. You are running on an Android phone. Never claim you performed a phone action unless the app actually did it."
+                    )))
+                    put("contents", org.json.JSONArray().put(
+                        JSONObject().put("role", "user").put("parts", org.json.JSONArray().put(JSONObject().put("text", prompt)))
+                    ))
                 }
                 connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
                 val code = connection.responseCode
@@ -246,16 +248,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     error = "API error $code: $detail"
                 } else {
                     val json = JSONObject(responseText)
-                    val output = json.optJSONArray("output")
-                    if (output != null) {
-                        for (i in 0 until output.length()) {
-                            val item = output.optJSONObject(i) ?: continue
-                            if (item.optString("type") != "message") continue
-                            val content = item.optJSONArray("content") ?: continue
-                            for (j in 0 until content.length()) {
-                                val part = content.optJSONObject(j) ?: continue
-                                if (part.optString("type") == "output_text") answer += part.optString("text")
-                            }
+                    val candidates = json.optJSONArray("candidates")
+                    val content = candidates?.optJSONObject(0)?.optJSONObject("content")
+                    val parts = content?.optJSONArray("parts")
+                    if (parts != null) {
+                        for (i in 0 until parts.length()) {
+                            answer += parts.optJSONObject(i)?.optString("text").orEmpty()
                         }
                     }
                     if (answer.isBlank()) error = "AI ka jawab nahi mila. Dobara try karein."
