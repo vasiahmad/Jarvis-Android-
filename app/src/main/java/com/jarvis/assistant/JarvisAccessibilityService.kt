@@ -6,11 +6,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
-import android.view.inputmethod.InputMethodManager
 
 class JarvisAccessibilityService : AccessibilityService() {
     companion object {
@@ -19,96 +19,109 @@ class JarvisAccessibilityService : AccessibilityService() {
     }
 
     private val handler = Handler(Looper.getMainLooper())
-    private var task = ""
-    private var stage = 0
-    private var lastActionAt = 0L
+    private var pendingTask = ""
+    private var attempts = 0
 
-    private val taskReceiver = object : BroadcastReceiver() {
+    private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            task = intent?.getStringExtra(EXTRA_TASK).orEmpty()
-            stage = 0
-            handler.postDelayed({ advanceTask() }, 900)
+            pendingTask = intent?.getStringExtra(EXTRA_TASK).orEmpty()
+            attempts = 0
+            handler.postDelayed({ executePending() }, 350)
         }
     }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         val filter = IntentFilter(ACTION_RUN_TASK)
-        if (Build.VERSION.SDK_INT >= 33) registerReceiver(taskReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        else @Suppress("DEPRECATION") registerReceiver(taskReceiver, filter)
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        else @Suppress("DEPRECATION") registerReceiver(receiver, filter)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (task.isNotBlank()) handler.postDelayed({ advanceTask() }, 500)
+        if (pendingTask.isNotBlank()) handler.postDelayed({ executePending() }, 250)
     }
 
-    override fun onInterrupt() { task = "" }
+    override fun onInterrupt() { pendingTask = "" }
 
-    private fun advanceTask() {
-        if (task != "subscribe_mrbeast") return
-        val root = rootInActiveWindow ?: return
-        val now = System.currentTimeMillis()
-        if (now - lastActionAt < 700) return
+    private fun executePending() {
+        val command = pendingTask
+        if (command.isBlank()) return
+        val parts = command.split("|", limit = 2)
+        val action = parts[0].lowercase()
+        val value = parts.getOrElse(1) { "" }
+        val root = rootInActiveWindow
+        var done = false
 
-        when (stage) {
-            0 -> {
-                val search = findClickable(root, listOf("Search", "Search YouTube", "खोजें", "खोज"))
-                if (search != null) {
-                    search.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                    stage = 1
-                    lastActionAt = now
-                } else {
-                    // Search icon may be exposed by its resource id rather than label.
-                    val byId = root.findAccessibilityNodeInfosByViewId("com.google.android.youtube:id/menu_item_1").firstOrNull()
-                    if (byId != null) {
-                        byId.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                        stage = 1
-                        lastActionAt = now
-                    }
+        when (action) {
+            "back" -> done = performGlobalAction(GLOBAL_ACTION_BACK)
+            "home" -> done = performGlobalAction(GLOBAL_ACTION_HOME)
+            "scroll_down", "scroll_up" -> {
+                if (root != null) {
+                    val target = findScrollable(root)
+                    done = target?.performAction(if (action == "scroll_down") AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD) == true
                 }
             }
-            1 -> {
-                val field = findEditText(root)
+            "tap" -> if (root != null) done = clickText(root, value)
+            "type" -> if (root != null) {
+                val field = findFocusedEditText(root) ?: findEditText(root)
                 if (field != null) {
                     field.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-                    val args = android.os.Bundle().apply {
-                        putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "MrBeast")
-                    }
-                    field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-                    stage = 2
-                    lastActionAt = now
+                    val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value) }
+                    done = field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
                 }
             }
-            2 -> {
-                val result = findClickable(root, listOf("MrBeast"))
-                if (result != null) {
-                    result.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                    stage = 3
-                    lastActionAt = now
-                }
-            }
-            3 -> {
-                val subscribe = findClickable(root, listOf("Subscribe", "सब्सक्राइब"))
-                if (subscribe != null) {
-                    subscribe.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                    task = ""
-                }
+            "subscribe_mrbeast" -> {
+                // Kept for compatibility; external account actions require a user-initiated confirmation.
+                if (root != null) done = clickText(root, "MrBeast")
             }
         }
+
+        if (done || attempts++ >= 8) pendingTask = ""
+        else handler.postDelayed({ executePending() }, 650)
+    }
+
+    private fun findScrollable(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        if (node.isVisibleToUser && node.isScrollable) return node
+        for (i in 0 until node.childCount) {
+            val found = node.getChild(i)?.let { findScrollable(it) }
+            if (found != null) return found
+        }
+        return null
     }
 
     private fun findEditText(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-        if (node.className?.toString()?.contains("EditText") == true && node.isVisibleToUser) return node
-        for (i in 0 until node.childCount) findEditText(node.getChild(i) ?: continue)?.let { return it }
+        if (node.isVisibleToUser && node.className?.toString()?.contains("EditText") == true) return node
+        for (i in 0 until node.childCount) {
+            val found = node.getChild(i)?.let { findEditText(it) }
+            if (found != null) return found
+        }
         return null
     }
 
-    private fun findClickable(root: AccessibilityNodeInfo, labels: List<String>): AccessibilityNodeInfo? {
-        for (label in labels) {
-            val matches = root.findAccessibilityNodeInfosByText(label)
-            val node = matches.firstOrNull { it.isVisibleToUser && (it.isClickable || it.parent?.isClickable == true) }
-            if (node != null) return if (node.isClickable) node else node.parent
+    private fun findFocusedEditText(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        if (node.isFocused && node.className?.toString()?.contains("EditText") == true) return node
+        for (i in 0 until node.childCount) {
+            val found = node.getChild(i)?.let { findFocusedEditText(it) }
+            if (found != null) return found
         }
         return null
+    }
+
+    private fun clickText(root: AccessibilityNodeInfo, query: String): Boolean {
+        if (query.isBlank()) return false
+        val matches = root.findAccessibilityNodeInfosByText(query)
+        for (node in matches) {
+            if (!node.isVisibleToUser) continue
+            if (node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+            val parent = node.parent
+            if (parent?.isClickable == true && parent.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+        }
+        return false
+    }
+
+    override fun onDestroy() {
+        try { unregisterReceiver(receiver) } catch (_: Exception) {}
+        handler.removeCallbacksAndMessages(null)
+        super.onDestroy()
     }
 }
